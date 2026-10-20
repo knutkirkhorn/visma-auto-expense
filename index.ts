@@ -1,7 +1,6 @@
-import {existsSync, mkdirSync, readFileSync} from 'fs';
-import path, {join} from 'path';
-import {setTimeout} from 'timers/promises';
-import {fileURLToPath} from 'url';
+import {existsSync, mkdirSync, readFileSync} from 'node:fs';
+import path from 'node:path';
+import {setTimeout} from 'node:timers/promises';
 import {chromium} from 'playwright';
 import type {Browser, Page} from 'playwright';
 import {Resend} from 'resend';
@@ -67,7 +66,7 @@ class VismaAutoExpense {
 
 			// Wait for login form to load - username button in this case
 			await this.page.waitForSelector('input[autocomplete="username"]', {
-				timeout: 10000,
+				timeout: 10_000,
 			});
 
 			// Fill in credentials
@@ -84,7 +83,7 @@ class VismaAutoExpense {
 			await this.page.click('button[aria-label="login"]');
 
 			// Wait for successful login
-			await this.page.waitForURL('**/minesider/**', {timeout: 15000});
+			await this.page.waitForURL('**/minesider/**', {timeout: 15_000});
 
 			console.log('✅ Successfully logged in');
 		} catch (error) {
@@ -99,16 +98,11 @@ class VismaAutoExpense {
 		console.log('📄 Navigating to invoice page...');
 		await this.page.goto(config.altibox.invoiceUrl);
 
-		// Click cookie message if visible
+		// Decline cookies if the Cookiebot dialog shows up
 		try {
-			// Wait for the Cybot Cookiebot button to load
-			await this.page.waitForSelector(
-				'button[id="CybotCookiebotDialogBodyButtonDecline"]',
-			);
-			console.log('✅ Cookiebot button found');
-			await this.page.click(
-				'button[id="CybotCookiebotDialogBodyButtonDecline"]',
-			);
+			await this.page
+				.locator('#CybotCookiebotDialogBodyButtonDecline')
+				.click({timeout: 10_000});
 			console.log('✅ Cookiebot button clicked');
 			await setTimeout(3000);
 		} catch {
@@ -117,70 +111,73 @@ class VismaAutoExpense {
 
 		console.log('🔍 Checking for new invoices...');
 
-		// Wait for download invoice button to load
-		await this.page.waitForSelector(
-			'div[class^="invoice_detailsButtonContainer"] fds-button[variant="primary"]:has-text("Last ned PDF")',
-			{timeout: 10000},
-		);
+		// Avoid hashed CSS-module class names and component tag names here,
+		// Altibox changes them on redeploys. The latest invoice period is the
+		// first <dt> shaped like "Oktober 2026".
+		const invoiceDateLocator = this.page
+			.locator('dt')
+			.filter({hasText: /^\s*\p{L}+ \d{4}\s*$/u})
+			.first();
+		await invoiceDateLocator.waitFor({timeout: 30_000});
+		const invoiceDateText = await invoiceDateLocator.textContent();
+		const invoiceDate = invoiceDateText?.trim();
 
-		// Get the download invoice button
-		const downloadButton = this.page.locator(
-			'div[class^="invoice_detailsButtonContainer"] fds-button[variant="primary"]:has-text("Last ned PDF")',
-		);
-
-		// Check if this invoice is from current month
-		const invoiceDate = await this.page
-			.locator(
-				'dt[class^="desktop-max-typography_formds-common-subtitle-secondary__"]',
-			)
-			.textContent();
-		const currentMonth = new Date().toLocaleDateString('no-NO', {
+		const currentMonth = new Date().toLocaleDateString('nb-NO', {
 			month: 'long',
 			year: 'numeric',
 		});
+		console.log(
+			`📅 Latest invoice: ${invoiceDate ?? 'unknown'}, current month: ${currentMonth}`,
+		);
 
-		if (
-			invoiceDate &&
-			invoiceDate.toLowerCase().includes(currentMonth.toLowerCase())
-		) {
-			console.log('📄 Found new invoice for current month');
-
-			// Download the invoice
-			if (downloadButton) {
-				// Set up download listener
-				const downloadPromise = this.page!.waitForEvent('download');
-				await downloadButton.click();
-				const download = await downloadPromise;
-
-				// Save file
-				const filename =
-					download.suggestedFilename() || `invoice-${Date.now()}.pdf`;
-				const filepath = join(config.downloadDir, filename);
-				await download.saveAs(filepath);
-
-				console.log(`💾 Downloaded invoice: ${filename}`);
-
-				return {
-					filename,
-					filepath,
-					date: new Date().toISOString(),
-				};
-			}
-		} else {
+		if (invoiceDate?.toLowerCase() !== currentMonth.toLowerCase()) {
 			console.log('📅 No invoice found for current month');
+			return undefined;
 		}
 
-		return undefined;
+		console.log('📄 Found new invoice for current month');
+
+		const downloadButton = this.page
+			.getByRole('button', {name: 'Last ned PDF'})
+			.first();
+		await downloadButton.waitFor({timeout: 30_000});
+
+		const downloadPromise = this.page.waitForEvent('download', {
+			timeout: 60_000,
+		});
+		await downloadButton.click();
+		const download = await downloadPromise;
+
+		const filename =
+			download.suggestedFilename() || `invoice-${Date.now()}.pdf`;
+		const filepath = path.join(config.downloadDir, filename);
+		await download.saveAs(filepath);
+
+		console.log(`💾 Downloaded invoice: ${filename}`);
+
+		return {
+			filename,
+			filepath,
+			date: new Date().toISOString(),
+		};
+	}
+
+	async saveDebugScreenshot() {
+		if (!this.page) return;
+		const filepath = path.join(config.downloadDir, `failure-${Date.now()}.png`);
+		try {
+			await this.page.screenshot({path: filepath, fullPage: true});
+			console.log(`📸 Saved failure screenshot: ${filepath}`);
+		} catch (error) {
+			console.error('❌ Could not save failure screenshot:', error);
+		}
 	}
 
 	async sendInvoiceToVisma(invoiceInfo: InvoiceInfo) {
 		console.log('📧 Sending invoice to Visma...');
 
 		try {
-			const __filename = fileURLToPath(import.meta.url);
-			const __dirname = path.dirname(__filename);
-			const filepath = `${__dirname}/downloads/${invoiceInfo.filename}`;
-			const attachment = readFileSync(filepath).toString('base64');
+			const attachment = readFileSync(invoiceInfo.filepath).toString('base64');
 
 			const {error} = await resend.emails.send({
 				from: config.resend.emailFrom,
@@ -229,7 +226,11 @@ class VismaAutoExpense {
 			}
 		} catch (error) {
 			console.error('❌ Automation failed:', error);
-			await sendDiscordMessage('❌ Automation failed');
+			await this.saveDebugScreenshot();
+			const reason = error instanceof Error ? error.message : String(error);
+			await sendDiscordMessage(
+				`❌ Automation failed: ${reason.split('\n')[0]}`,
+			);
 		} finally {
 			await this.cleanup();
 		}
