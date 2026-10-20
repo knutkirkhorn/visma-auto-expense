@@ -37,8 +37,8 @@ async function sendDiscordMessage(message: string) {
 }
 
 class VismaAutoExpense {
-	private browser: Browser | null = null;
-	private page: Page | null = null;
+	private browser: Browser | undefined;
+	private page: Page | undefined;
 
 	async init() {
 		console.log('🚀 Initializing browser...');
