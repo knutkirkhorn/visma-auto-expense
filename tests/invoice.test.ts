@@ -1,0 +1,99 @@
+import {mkdtemp, rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import path from 'node:path';
+import {expect, test} from 'bun:test';
+
+const pdf = '%PDF-1.4\nTest invoice';
+
+function html(body: string) {
+	return new Response(body, {
+		headers: {'Content-Type': 'text/html; charset=utf-8'},
+	});
+}
+
+async function runAutomation(period: string) {
+	const emails: unknown[] = [];
+	const messages: unknown[] = [];
+	using server = Bun.serve({
+		hostname: '127.0.0.1',
+		port: 0,
+		routes: {
+			'/login': () =>
+				html(`<form action="/minesider/home">
+				<input autocomplete="username" required>
+				<input type="password" autocomplete="current-password" required>
+				<button aria-label="login">Login</button>
+			</form>`),
+			'/minesider/home': () => html('Logged in'),
+			'/invoices': () =>
+				html(`
+				<button id="CybotCookiebotDialogBodyButtonDecline">Decline</button>
+				<dl><dt>${period}</dt></dl>
+				<a role="button" href="/invoice.pdf" download>Last ned PDF</a>`),
+			'/invoice.pdf': () =>
+				new Response(pdf, {headers: {'Content-Type': 'application/pdf'}}),
+			'/emails': async request => {
+				emails.push(await request.json());
+				return Response.json({id: 'test'});
+			},
+			'/discord': async request => {
+				messages.push(await request.json());
+				return new Response(undefined, {status: 204});
+			},
+		},
+	});
+	const url = server.url.origin;
+	const directory = await mkdtemp(path.join(tmpdir(), 'visma-test-'));
+	try {
+		const command = process.env.AOT_BINARY
+			? [process.env.AOT_BINARY]
+			: [process.execPath, '--no-env-file', 'index.ts'];
+		const child = Bun.spawn(command, {
+			env: {
+				...process.env,
+				BROWSER_HEADLESS: 'true',
+				ALTIBOX_USERNAME: 'user',
+				ALTIBOX_PASSWORD: 'password',
+				ALTIBOX_LOGIN_URL: `${url}/login`,
+				ALTIBOX_INVOICE_URL: `${url}/invoices`,
+				VISMA_EMAIL: 'visma@example.com',
+				RESEND_API_KEY: 'test',
+				RESEND_EMAIL_FROM: 'sender@example.com',
+				RESEND_BASE_URL: url,
+				DISCORD_WEBHOOK_URL: `${url}/discord`,
+				DOWNLOAD_DIR: directory,
+			},
+			stdout: 'inherit',
+			stderr: 'inherit',
+		});
+		expect(await child.exited).toBe(0);
+		return {emails, messages};
+	} finally {
+		await rm(directory, {recursive: true, force: true});
+	}
+}
+
+test('forwards the current invoice as a PDF and reports success', async () => {
+	const period = new Date().toLocaleDateString('nb-NO', {
+		month: 'long',
+		year: 'numeric',
+	});
+	const {emails, messages} = await runAutomation(period);
+	expect(emails).toMatchObject([
+		{
+			to: ['visma@example.com'],
+			attachments: [
+				{filename: 'invoice.pdf', content: Buffer.from(pdf).toString('base64')},
+			],
+		},
+	]);
+	expect(messages).toEqual([{content: '✅ Invoice email sent to Visma'}]);
+}, 60_000);
+
+test('skips an older invoice', async () => {
+	const {emails, messages} = await runAutomation('Oktober 2020');
+	expect(emails).toEqual([]);
+	expect(messages).toEqual([
+		{content: '📅 No invoice found for current month'},
+	]);
+}, 60_000);
