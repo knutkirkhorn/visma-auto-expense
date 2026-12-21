@@ -4,6 +4,7 @@
 	"type": "module",
 	"private": true,
 	"scripts": {
+		"dev": "bun index.ts --dev",
 		"start": "bun index.ts",
 		"build:aot": "bun build index.ts --compile --aot --compile-autoload-dotenv --format=esm --outfile=bin/visma-auto-expense",
 		"test": "bun test",
@@ -12,7 +13,6 @@
 		"typecheck": "bun check"
 	},
 	"dependencies": {
-		"playwright": "^1.54.1",
 		"resend": "^4.6.0",
 		"zod": "^4.0.5"
 	},

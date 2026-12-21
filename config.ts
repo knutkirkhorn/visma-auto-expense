@@ -1,7 +1,8 @@
 import {z} from 'zod';
 
 const environmentSchema = z.object({
-	BROWSER_HEADLESS: z.stringbool().default(true),
+	NODE_ENV: z.string().optional(),
+	BROWSER_HEADLESS: z.stringbool().default(false),
 	CHROMIUM_EXECUTABLE_PATH: z.string().optional(),
 	ALTIBOX_USERNAME: z.string().min(1),
 	ALTIBOX_PASSWORD: z.string().min(1),
@@ -25,7 +26,10 @@ const environmentSchema = z.object({
 const parsedEnvironment = environmentSchema.parse(process.env);
 
 export default {
-	browserHeadless: parsedEnvironment.BROWSER_HEADLESS,
+	browserHeadless:
+		parsedEnvironment.NODE_ENV === 'production' ||
+		!Bun.argv.includes('--dev') ||
+		parsedEnvironment.BROWSER_HEADLESS,
 	chromiumExecutablePath: parsedEnvironment.CHROMIUM_EXECUTABLE_PATH,
 	altibox: {
 		username: parsedEnvironment.ALTIBOX_USERNAME,
