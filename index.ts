@@ -1,9 +1,7 @@
 import {mkdir, readFile} from 'node:fs/promises';
 import path from 'node:path';
-import {setTimeout} from 'node:timers/promises';
-import {chromium} from 'playwright';
-import type {Browser, Page} from 'playwright';
 import {Resend} from 'resend';
+import {downloadInvoice, openBrowser, waitFor} from './browser.ts';
 import config from './config.ts';
 
 interface InvoiceInfo {
@@ -30,24 +28,7 @@ async function sendDiscordMessage(message: string) {
 }
 
 class VismaAutoExpense {
-	private browser: Browser | undefined;
-	private page: Page | undefined;
-
-	async init() {
-		console.log('🚀 Initializing browser...');
-		try {
-			this.browser = await chromium.launch({
-				headless: config.browserHeadless,
-				executablePath: config.chromiumExecutablePath,
-				slowMo: 1000,
-			});
-			this.page = await this.browser.newPage();
-			console.log('✅ Browser initialization complete');
-		} catch (error) {
-			console.error('❌ Browser initialization failed:', error);
-			throw error;
-		}
-	}
+	private page: Bun.WebView | undefined;
 
 	async login() {
 		console.log('🔐 Logging into Altibox...');
@@ -55,29 +36,31 @@ class VismaAutoExpense {
 		if (!this.page) throw new Error('Browser not initialized');
 
 		try {
-			// Navigate to login page
-			await this.page.goto(config.altibox.loginUrl);
-
+			const page = this.page;
+			await page.navigate(config.altibox.loginUrl);
+			if (!config.browserHeadless) await page.cdp('Page.bringToFront');
 			// Wait for login form to load - username button in this case
-			await this.page.waitForSelector('input[autocomplete="username"]', {
-				timeout: 10_000,
-			});
-
-			// Fill in credentials
-			await this.page.fill(
-				'input[autocomplete="username"]',
-				config.altibox.username,
-			);
-			await this.page.fill(
-				'input[autocomplete="current-password"]',
-				config.altibox.password,
-			);
-
+			await page.click('input[autocomplete="username"]', {timeout: 10_000});
+			await page.type(config.altibox.username);
+			await page.click('input[autocomplete="current-password"]');
+			await page.type(config.altibox.password);
 			// Click login button
-			await this.page.click('button[aria-label="login"]');
+			await page.click('button[aria-label="login"]');
 
 			// Wait for successful login
-			await this.page.waitForURL('**/minesider/**', {timeout: 15_000});
+			await waitFor(
+				'Altibox login',
+				async () => {
+					const pathname = page.loading
+						? ''
+						: await page.evaluate<string>('location.pathname');
+					return pathname.startsWith('/minesider/') &&
+						!pathname.startsWith('/minesider/login')
+						? pathname
+						: undefined;
+				},
+				15_000,
+			);
 
 			console.log('✅ Successfully logged in');
 		} catch (error) {
@@ -90,31 +73,30 @@ class VismaAutoExpense {
 		if (!this.page) throw new Error('Browser not initialized');
 
 		console.log('📄 Navigating to invoice page...');
-		await this.page.goto(config.altibox.invoiceUrl);
+		const page = this.page;
+		await page.navigate(config.altibox.invoiceUrl);
 
 		// Decline cookies if the Cookiebot dialog shows up
 		try {
-			await this.page
-				.locator('#CybotCookiebotDialogBodyButtonDecline')
-				.click({timeout: 10_000});
+			await page.click('#CybotCookiebotDialogBodyButtonDecline', {
+				timeout: 10_000,
+			});
 			console.log('✅ Cookiebot button clicked');
-			await setTimeout(3000);
 		} catch {
 			console.log('✅ No cookie message found');
 		}
 
 		console.log('🔍 Checking for new invoices...');
 
-		// Avoid hashed CSS-module class names and component tag names here,
-		// Altibox changes them on redeploys. The latest invoice period is the
-		// first <dt> shaped like "Oktober 2026".
-		const invoiceDateLocator = this.page
-			.locator('dt')
-			.filter({hasText: /^\s*\p{L}+ \d{4}\s*$/u})
-			.first();
-		await invoiceDateLocator.waitFor({timeout: 30_000});
-		const invoiceDateText = await invoiceDateLocator.textContent();
-		const invoiceDate = invoiceDateText?.trim();
+		// Altibox changes hashed class names on redeploys, so match the first month and year
+		const invoiceDate = await waitFor('invoice period', () =>
+			page.evaluate<string | undefined>(String.raw`
+				[...document.querySelectorAll('dt')]
+					.filter(element => element.checkVisibility())
+					.map(element => element.textContent.trim())
+					.find(text => /^\p{L}+ \d{4}$/u.test(text))
+			`),
+		);
 
 		const currentMonth = new Date().toLocaleDateString('nb-NO', {
 			month: 'long',
@@ -131,21 +113,21 @@ class VismaAutoExpense {
 
 		console.log('📄 Found new invoice for current month');
 
-		const downloadButton = this.page
-			.getByRole('button', {name: 'Last ned PDF'})
-			.first();
-		await downloadButton.waitFor({timeout: 30_000});
-
-		const downloadPromise = this.page.waitForEvent('download', {
-			timeout: 60_000,
-		});
-		await downloadButton.click();
-		const download = await downloadPromise;
-
-		const filename =
-			download.suggestedFilename() || `invoice-${Date.now()}.pdf`;
-		const filepath = path.join(config.downloadDir, filename);
-		await download.saveAs(filepath);
+		await waitFor('PDF button', () =>
+			page.evaluate<boolean | undefined>(`
+			(() => {
+				const button = [...document.querySelectorAll('button, [role="button"]')]
+					.find(element => element.checkVisibility() &&
+						/Last ned PDF/i.test(element.getAttribute('aria-label') || element.innerText));
+				if (!button) return;
+				button.setAttribute('data-invoice-download', '');
+				button.scrollIntoView({block: 'center'});
+				return true;
+			})()
+		`),
+		);
+		const filepath = await downloadInvoice(page);
+		const filename = path.basename(filepath);
 
 		console.log(`💾 Downloaded invoice: ${filename}`);
 
@@ -160,7 +142,13 @@ class VismaAutoExpense {
 		if (!this.page) return;
 		const filepath = path.join(config.downloadDir, `failure-${Date.now()}.png`);
 		try {
-			await this.page.screenshot({path: filepath, fullPage: true});
+			const {data} = await this.page.cdp<{data: string}>(
+				'Page.captureScreenshot',
+				{
+					captureBeyondViewport: true,
+				},
+			);
+			await Bun.write(filepath, Buffer.from(data, 'base64'));
 			console.log(`📸 Saved failure screenshot: ${filepath}`);
 		} catch (error) {
 			console.error('❌ Could not save failure screenshot:', error);
@@ -199,16 +187,10 @@ class VismaAutoExpense {
 		}
 	}
 
-	async cleanup() {
-		console.log('🧹 Cleaning up browser...');
-		if (this.browser) {
-			await this.browser.close();
-		}
-	}
-
 	async run() {
+		await using resources = new AsyncDisposableStack();
 		try {
-			await this.init();
+			this.page = await openBrowser(resources);
 			await this.login();
 
 			const invoiceInfo = await this.checkForNewInvoice();
@@ -226,8 +208,6 @@ class VismaAutoExpense {
 				`❌ Automation failed: ${reason.split('\n', 1)[0]}`,
 			);
 			throw error;
-		} finally {
-			await this.cleanup();
 		}
 	}
 }

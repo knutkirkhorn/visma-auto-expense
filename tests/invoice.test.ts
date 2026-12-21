@@ -11,25 +11,30 @@ function html(body: string) {
 	});
 }
 
-async function runAutomation(period: string) {
+async function runAutomation(period: string, flags: string[] = []) {
 	const emails: unknown[] = [];
 	const messages: unknown[] = [];
+	let userAgent = '';
 	using server = Bun.serve({
 		hostname: '127.0.0.1',
 		port: 0,
 		routes: {
-			'/login': () =>
+			'/minesider/login': () =>
 				html(`<form action="/minesider/home">
 				<input autocomplete="username" required>
 				<input type="password" autocomplete="current-password" required>
 				<button aria-label="login">Login</button>
 			</form>`),
-			'/minesider/home': () => html('Logged in'),
+			'/minesider/home': request => {
+				userAgent = request.headers.get('user-agent') ?? '';
+				return html('Logged in');
+			},
 			'/invoices': () =>
 				html(`
 				<button id="CybotCookiebotDialogBodyButtonDecline">Decline</button>
-				<dl><dt>${period}</dt></dl>
-				<a role="button" href="/invoice.pdf" download>Last ned PDF</a>`),
+				<dl><dt>Periode</dt><dt hidden>Oktober 2019</dt><dt id="period"></dt></dl>
+				<script>setTimeout(() => document.querySelector('#period').textContent = '${period}', 300)</script>
+				<a role="button" href="/invoice.pdf" download aria-label="Last ned PDF">PDF</a>`),
 			'/invoice.pdf': () =>
 				new Response(pdf, {headers: {'Content-Type': 'application/pdf'}}),
 			'/emails': async request => {
@@ -55,14 +60,15 @@ async function runAutomation(period: string) {
 		const command = process.env.AOT_BINARY
 			? [path.resolve(process.env.AOT_BINARY)]
 			: [process.execPath, path.resolve('index.ts')];
-		const child = Bun.spawn(command, {
+		const child = Bun.spawn([...command, ...flags], {
 			cwd: directory,
 			env: {
 				...environment,
-				BROWSER_HEADLESS: 'true',
+				NODE_ENV: 'production',
+				BROWSER_HEADLESS: 'false',
 				ALTIBOX_USERNAME: 'user',
 				ALTIBOX_PASSWORD: 'password',
-				ALTIBOX_LOGIN_URL: `${url}/login`,
+				ALTIBOX_LOGIN_URL: `${url}/minesider/login`,
 				ALTIBOX_INVOICE_URL: `${url}/invoices`,
 				VISMA_EMAIL: 'visma@example.com',
 				RESEND_API_KEY: 'test',
@@ -74,7 +80,7 @@ async function runAutomation(period: string) {
 			stderr: 'inherit',
 		});
 		expect(await child.exited).toBe(0);
-		return {emails, messages};
+		return {emails, messages, userAgent};
 	} finally {
 		await rm(directory, {recursive: true, force: true});
 	}
@@ -104,4 +110,9 @@ test('skips an older invoice', async () => {
 	expect(messages).toEqual([
 		{content: '📅 No invoice found for current month'},
 	]);
+}, 60_000);
+
+test('keeps production headless even with --dev and BROWSER_HEADLESS=false', async () => {
+	const {userAgent} = await runAutomation('Oktober 2020', ['--dev']);
+	expect(userAgent).toContain('HeadlessChrome');
 }, 60_000);

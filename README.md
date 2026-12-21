@@ -19,11 +19,12 @@ For Docker's `--env-file`, use unquoted values with literal `$` characters.
 
 ### Run from source
 
-Use Bun 1.5.0.
+Use Bun 1.5.0 and an installed Chrome, Chromium or Edge browser.
+The automation uses Bun's experimental [WebView](https://bun.com/docs/runtime/webview)
+with the Chrome backend. Set `CHROMIUM_EXECUTABLE_PATH` if needed.
 
 ```sh
 bun ci
-bunx playwright install chromium
 bun start
 ```
 
@@ -38,9 +39,8 @@ bun run build:aot
 ./bin/visma-auto-expense
 ```
 
-On Windows the filename ends in `.exe`. The executable includes Playwright
-and still needs Chromium. Use the browser installed above or set
-`CHROMIUM_EXECUTABLE_PATH` to a local Chromium executable.
+On Windows the filename ends in `.exe`. The executable uses the same
+installed browser as `bun start`.
 
 ### With Docker
 
@@ -68,6 +68,11 @@ This example runs at 16:37 on the 15th of every month and appends logs to a file
 ```
 
 ## Development
+
+Use `bun run dev` to watch the automation in a separate browser window
+with a temporary profile. This still runs the full workflow, including
+email delivery. Set `BROWSER_HEADLESS=true` to hide the window in dev mode.
+`bun start` and production runs (`NODE_ENV=production`) always run headless.
 
 Run `bun run lint`, `bun fmt --check`, `bun check` and `bun test`. Use `bun fmt`
 to format files. The tests launch headless Chromium against local Altibox,
