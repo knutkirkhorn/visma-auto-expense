@@ -17,6 +17,36 @@ export async function waitFor<T>(
 	throw new Error(`Timed out waiting for ${description}`);
 }
 
+const navigationErrors = new Set([
+	'Inspected target navigated or closed',
+	'Not attached to an active page',
+	'Execution context was destroyed',
+]);
+
+export async function waitForPage(
+	page: Bun.WebView,
+	description: string,
+	condition: string,
+	timeout = 15_000,
+) {
+	// A redirect can replace the document while WebView evaluates the condition
+	await waitFor(
+		description,
+		async () => {
+			let isReady = false;
+			try {
+				isReady = !page.loading && (await page.evaluate<boolean>(condition));
+			} catch (error) {
+				if (!(error instanceof Error) || !navigationErrors.has(error.message)) {
+					throw error;
+				}
+			}
+			return isReady || undefined;
+		},
+		timeout,
+	);
+}
+
 function findChrome() {
 	if (config.chromiumExecutablePath) return config.chromiumExecutablePath;
 	const candidates = [

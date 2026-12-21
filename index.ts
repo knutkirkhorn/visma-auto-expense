@@ -1,7 +1,7 @@
 import {mkdir, readFile} from 'node:fs/promises';
 import path from 'node:path';
 import {Resend} from 'resend';
-import {downloadInvoice, openBrowser, waitFor} from './browser.ts';
+import {downloadInvoice, openBrowser, waitFor, waitForPage} from './browser.ts';
 import config from './config.ts';
 
 interface InvoiceInfo {
@@ -39,27 +39,22 @@ class VismaAutoExpense {
 			const page = this.page;
 			await page.navigate(config.altibox.loginUrl);
 			if (!config.browserHeadless) await page.cdp('Page.bringToFront');
-			// Wait for login form to load - username button in this case
-			await page.click('input[autocomplete="username"]', {timeout: 10_000});
+			const usernameSelector = 'input[autocomplete="username"]';
+			await waitForPage(
+				page,
+				'Altibox login form',
+				`document.querySelector('${usernameSelector}')?.checkVisibility()`,
+			);
+			await page.click(usernameSelector, {timeout: 10_000});
 			await page.type(config.altibox.username);
 			await page.click('input[autocomplete="current-password"]');
 			await page.type(config.altibox.password);
-			// Click login button
 			await page.click('button[aria-label="login"]');
 
-			// Wait for successful login
-			await waitFor(
+			await waitForPage(
+				page,
 				'Altibox login',
-				async () => {
-					const pathname = page.loading
-						? ''
-						: await page.evaluate<string>('location.pathname');
-					return pathname.startsWith('/minesider/') &&
-						!pathname.startsWith('/minesider/login')
-						? pathname
-						: undefined;
-				},
-				15_000,
+				`location.pathname.startsWith('/minesider/') && !location.pathname.startsWith('/minesider/login')`,
 			);
 
 			console.log('✅ Successfully logged in');

@@ -20,11 +20,19 @@ async function runAutomation(period: string, flags: string[] = []) {
 		port: 0,
 		routes: {
 			'/minesider/login': () =>
-				html(`<form action="/minesider/home">
+				html(
+					`<script>setTimeout(() => location.replace('/sign-in'), 250)</script>`,
+				),
+			'/sign-in': () =>
+				html(`<form action="/callback">
 				<input autocomplete="username" required>
 				<input type="password" autocomplete="current-password" required>
 				<button aria-label="login">Login</button>
 			</form>`),
+			'/callback': () =>
+				html(
+					`<script>setTimeout(() => location.replace('/minesider/home'), 250)</script>`,
+				),
 			'/minesider/home': request => {
 				userAgent = request.headers.get('user-agent') ?? '';
 				return html('Logged in');
