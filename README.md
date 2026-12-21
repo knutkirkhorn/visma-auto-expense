@@ -13,11 +13,13 @@
 ### Environment variables
 
 Copy [.env.example](.env.example) to `.env` and fill in the required values.
-Leave values unquoted when using Docker's `--env-file`.
+Both `bun start` and the standalone executable load `.env` from the current
+working directory. Escape literal dollar signs as `\$` in Bun's `.env` file.
+For Docker's `--env-file`, use unquoted values with literal `$` characters.
 
 ### Run from source
 
-Use Bun 1.5.0. Bun loads `.env` automatically when running from source.
+Use Bun 1.5.0.
 
 ```sh
 bun ci
@@ -28,8 +30,8 @@ bun start
 ### Standalone executable
 
 After installing dependencies, build for the current platform with Bun's
-experimental AOT compiler. Set the environment variables in your shell before
-running the executable. It does not load `.env` automatically.
+experimental AOT compiler. Run the executable from the directory containing
+`.env` or set the variables in your shell. The build does not embed credentials.
 
 ```sh
 bun run build:aot

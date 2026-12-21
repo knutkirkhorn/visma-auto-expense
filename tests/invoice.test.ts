@@ -45,12 +45,20 @@ async function runAutomation(period: string) {
 	const url = server.url.origin;
 	const directory = await mkdtemp(path.join(tmpdir(), 'visma-test-'));
 	try {
+		// Require the child to load the sender from its own .env
+		const environment = {...process.env};
+		delete environment.RESEND_EMAIL_FROM;
+		await Bun.write(
+			path.join(directory, '.env'),
+			'RESEND_EMAIL_FROM=sender@example.com\n',
+		);
 		const command = process.env.AOT_BINARY
-			? [process.env.AOT_BINARY]
-			: [process.execPath, '--no-env-file', 'index.ts'];
+			? [path.resolve(process.env.AOT_BINARY)]
+			: [process.execPath, path.resolve('index.ts')];
 		const child = Bun.spawn(command, {
+			cwd: directory,
 			env: {
-				...process.env,
+				...environment,
 				BROWSER_HEADLESS: 'true',
 				ALTIBOX_USERNAME: 'user',
 				ALTIBOX_PASSWORD: 'password',
@@ -58,7 +66,6 @@ async function runAutomation(period: string) {
 				ALTIBOX_INVOICE_URL: `${url}/invoices`,
 				VISMA_EMAIL: 'visma@example.com',
 				RESEND_API_KEY: 'test',
-				RESEND_EMAIL_FROM: 'sender@example.com',
 				RESEND_BASE_URL: url,
 				DISCORD_WEBHOOK_URL: `${url}/discord`,
 				DOWNLOAD_DIR: directory,
@@ -81,6 +88,7 @@ test('forwards the current invoice as a PDF and reports success', async () => {
 	const {emails, messages} = await runAutomation(period);
 	expect(emails).toMatchObject([
 		{
+			from: 'sender@example.com',
 			to: ['visma@example.com'],
 			attachments: [
 				{filename: 'invoice.pdf', content: Buffer.from(pdf).toString('base64')},
