@@ -1,11 +1,8 @@
-import dotenv from 'dotenv';
 import {z} from 'zod';
-
-// Load the stored variables from `.env` file into process.env
-dotenv.config();
 
 const environmentSchema = z.object({
 	BROWSER_HEADLESS: z.stringbool().default(true),
+	CHROMIUM_EXECUTABLE_PATH: z.string().optional(),
 	ALTIBOX_USERNAME: z.string().min(1),
 	ALTIBOX_PASSWORD: z.string().min(1),
 	// ALTIBOX_LOGIN_URL: z.url().default('https://www.altibox.no/minesider/login'), // TODO: fix later
@@ -29,6 +26,7 @@ const parsedEnvironment = environmentSchema.parse(process.env);
 
 export default {
 	browserHeadless: parsedEnvironment.BROWSER_HEADLESS,
+	chromiumExecutablePath: parsedEnvironment.CHROMIUM_EXECUTABLE_PATH,
 	altibox: {
 		username: parsedEnvironment.ALTIBOX_USERNAME,
 		password: parsedEnvironment.ALTIBOX_PASSWORD,

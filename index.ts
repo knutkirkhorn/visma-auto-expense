@@ -1,17 +1,10 @@
-import {existsSync, mkdirSync, readFileSync} from 'node:fs';
+import {mkdir, readFile} from 'node:fs/promises';
 import path from 'node:path';
 import {setTimeout} from 'node:timers/promises';
 import {chromium} from 'playwright';
 import type {Browser, Page} from 'playwright';
 import {Resend} from 'resend';
-import config from './config';
-
-// Ensure download directory exists
-if (!existsSync(config.downloadDir)) {
-	mkdirSync(config.downloadDir, {recursive: true});
-}
-
-const resend = new Resend(config.resend.apiKey);
+import config from './config.ts';
 
 interface InvoiceInfo {
 	filename: string;
@@ -45,6 +38,7 @@ class VismaAutoExpense {
 		try {
 			this.browser = await chromium.launch({
 				headless: config.browserHeadless,
+				executablePath: config.chromiumExecutablePath,
 				slowMo: 1000,
 			});
 			this.page = await this.browser.newPage();
@@ -177,7 +171,8 @@ class VismaAutoExpense {
 		console.log('📧 Sending invoice to Visma...');
 
 		try {
-			const attachment = readFileSync(invoiceInfo.filepath).toString('base64');
+			const attachment = await readFile(invoiceInfo.filepath, 'base64');
+			const resend = new Resend(config.resend.apiKey);
 
 			const {error} = await resend.emails.send({
 				from: config.resend.emailFrom,
@@ -225,19 +220,32 @@ class VismaAutoExpense {
 				await sendDiscordMessage('📅 No invoice found for current month');
 			}
 		} catch (error) {
-			console.error('❌ Automation failed:', error);
 			await this.saveDebugScreenshot();
 			const reason = error instanceof Error ? error.message : String(error);
 			await sendDiscordMessage(
-				`❌ Automation failed: ${reason.split('\n')[0]}`,
+				`❌ Automation failed: ${reason.split('\n', 1)[0]}`,
 			);
+			throw error;
 		} finally {
 			await this.cleanup();
 		}
 	}
 }
 
-console.log('🤖 Starting Visma auto expense...');
-const automation = new VismaAutoExpense();
-await automation.run();
-console.log('✅ Automation completed');
+async function main() {
+	console.log('🤖 Starting Visma auto expense...');
+	await mkdir(config.downloadDir, {recursive: true});
+	const automation = new VismaAutoExpense();
+	await automation.run();
+	console.log('✅ Automation completed');
+}
+
+if (import.meta.main) {
+	try {
+		await main();
+	} catch (error) {
+		console.error(error);
+		// eslint-disable-next-line unicorn/no-process-exit
+		process.exit(1);
+	}
+}
